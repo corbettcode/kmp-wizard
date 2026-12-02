@@ -17,7 +17,7 @@ class ModuleIdentity(
 }
 
 fun kmpBuildScript(
-    c: ProjectContext
+    projectContext: ProjectContext
     , namespace: String
     , hasCompose: Boolean
     , hasJvm: Boolean
@@ -27,11 +27,11 @@ fun kmpBuildScript(
     , usesJUnit: Boolean = false
     , identity: ModuleIdentity? = null
 ) = buildString {
-    if (c.has(kmpwizard.Target.ANDROID)) appendLine("import org.jetbrains.kotlin.gradle.dsl.JvmTarget")
-    if (c.has(kmpwizard.Target.WEB)) appendLine("import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl")
+    if (projectContext.has(kmpwizard.Target.ANDROID)) appendLine("import org.jetbrains.kotlin.gradle.dsl.JvmTarget")
+    if (projectContext.has(kmpwizard.Target.WEB)) appendLine("import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl")
     appendLine("\nplugins {")
     appendLine("    alias(libs.plugins.kotlinMultiplatform)")
-    if (c.has(kmpwizard.Target.ANDROID)) appendLine("    alias(libs.plugins.androidMultiplatformLibrary)")
+    if (projectContext.has(kmpwizard.Target.ANDROID)) appendLine("    alias(libs.plugins.androidMultiplatformLibrary)")
     if (hasCompose) {
         appendLine("    alias(libs.plugins.composeMultiplatform)")
         appendLine("    alias(libs.plugins.composeCompiler)")
@@ -44,7 +44,7 @@ fun kmpBuildScript(
         appendLine("base { archivesName.set(\"${identity.name}\") }\n")
     }
     appendLine("kotlin {")
-    if (c.has(kmpwizard.Target.ANDROID)) {
+    if (projectContext.has(kmpwizard.Target.ANDROID)) {
         appendLine("    android {")
         appendLine("        namespace = \"$namespace\"")
         appendLine("        compileSdk = $COMPILE_SDK")
@@ -52,7 +52,7 @@ fun kmpBuildScript(
         appendLine("        compilerOptions { jvmTarget.set(JvmTarget.JVM_17) }")
         appendLine("    }")
     }
-    if (c.has(kmpwizard.Target.IOS)) {
+    if (projectContext.has(kmpwizard.Target.IOS)) {
         if (iosFramework != null) {
             appendLine("    listOf(iosArm64(), iosSimulatorArm64()).forEach { iosTarget ->")
             appendLine("        iosTarget.binaries.framework {")
@@ -67,7 +67,7 @@ fun kmpBuildScript(
         }
     }
     if (hasJvm) appendLine("    jvm()")
-    if (c.has(Target.WEB)) {
+    if (projectContext.has(Target.WEB)) {
         appendLine("    js { browser() }")
         appendLine("    @OptIn(ExperimentalWasmDsl::class)")
         appendLine("    wasmJs { browser() }")
@@ -88,7 +88,7 @@ fun kmpBuildScript(
     }
     // Compose hooks a check onto every web browser test task that fails unless the target is an executable
     // (CMP-4906), even when the module has no tests, which breaks `./gradlew allTests`.
-    if (hasCompose && c.has(Target.WEB) && deps.keys.none { it.endsWith("Test") }) {
+    if (hasCompose && projectContext.has(Target.WEB) && deps.keys.none { it.endsWith("Test") }) {
         appendLine(
             "\n// No tests here yet. Compose's web UI-test check (CMP-4906) needs an executable target and would fail"
         )

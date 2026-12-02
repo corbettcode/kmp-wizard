@@ -76,15 +76,25 @@ fun sliceProject(
     , module: String
 ) = "projects.feature.$s.$module"
 
+/**
+ * Generates feature-module file entries for the project.
+ *
+ * Adds the core UI module when UI targets are present, then creates shared modules
+ * for every configured slice. Client modules are added for UI-capable projects,
+ * and server modules are added when the server target is enabled.
+ *
+ * @param projectContext Project configuration and derived target, library, package, and slice metadata used to decide which modules to generate.
+ * @param files Mutable output map populated with generated file paths and their contents.
+ */
 fun featureModules(
-    c: ProjectContext
-    , f: MutableMap<String, String>
+    projectContext: ProjectContext
+    , files: MutableMap<String, String>
 ) {
-    if (c.hasUi) coreUiModule(c, f)
-    c.allSlices.forEach { s ->
-        sliceShared(c, s, f)
-        if (c.hasUi) sliceClient(c, s, f)
-        if (c.has(Target.SERVER)) sliceServer(c, s, f)
+    if (projectContext.hasUi) coreUiModule(projectContext, files)
+    projectContext.allSlices.forEach { s ->
+        sliceShared(projectContext, s, files)
+        if (projectContext.hasUi) sliceClient(projectContext, s, files)
+        if (projectContext.has(Target.SERVER)) sliceServer(projectContext, s, files)
     }
 }
 
@@ -103,7 +113,7 @@ private fun sliceIdentity(
 
 /** UI kernel for the slices' client modules and the app shell: the [Feature] contract. */
 private fun coreUiModule(
-    c: ProjectContext
+    projectContext: ProjectContext
     , f: MutableMap<String, String>
 ) {
     val deps = linkedMapOf(
@@ -114,16 +124,16 @@ private fun coreUiModule(
         )
     )
     f["coreUI/build.gradle.kts"] = kmpBuildScript(
-        c
-        , namespace = coreUiPkg(c)
+        projectContext
+        , namespace = coreUiPkg(projectContext)
         , hasCompose = true
-        , hasJvm = c.has(Target.DESKTOP)
+        , hasJvm = projectContext.has(Target.DESKTOP)
         , iosFramework = null
         , plugins = emptyList()
         , deps = deps
     )
-    f["coreUI/src/commonMain/kotlin/${c.dir}/core/ui/Feature.kt"] = """
-        package ${coreUiPkg(c)}
+    f["coreUI/src/commonMain/kotlin/${projectContext.dir}/core/ui/Feature.kt"] = """
+        package ${coreUiPkg(projectContext)}
 
         import androidx.compose.runtime.Composable
 
@@ -135,11 +145,13 @@ private fun coreUiModule(
     """.trimIndent()
 }
 
-/** Domain + data of slice [s], for clients and server alike. */
+/**
+ * Domain + data of slice [s], for clients and server alike.
+ */
 private fun sliceShared(
-    c: ProjectContext
+    projectContext: ProjectContext
     , s: String
-    , f: MutableMap<String, String>
+    , files: MutableMap<String, String>
 ) {
     val deps = linkedMapOf<String, MutableList<String>>()
     fun add(
@@ -153,30 +165,30 @@ private fun sliceShared(
     add("commonMain", "api(projects.core)")
     add("commonTest", "implementation(kotlin(\"test\"))")
     add("commonTest", "implementation(libs.coroutines.test)")
-    c.libraryDependencies()
+    projectContext.libraryDependencies()
         .forEach { (set, d) ->
             add(set, d)
         }
     // The Todo sample's wire DTOs are @Serializable and shared by the HTTP client and the server.
     if (s == TODO_SLICE) add("commonMain", "implementation(libs.ktor.serialization.kotlinx.json)")
-    f["${sliceModuleDir(s, "shared")}/build.gradle.kts"] = kmpBuildScript(
-        c
-        , namespace = "${slicePkg(c, s)}.shared"
+    files["${sliceModuleDir(s, "shared")}/build.gradle.kts"] = kmpBuildScript(
+        projectContext
+        , namespace = "${slicePkg(projectContext, s)}.shared"
         , hasCompose = false
-        , hasJvm = c.hasJvm
+        , hasJvm = projectContext.hasJvm
         , iosFramework = null
-        , plugins = c.corePlugins
+        , plugins = projectContext.corePlugins
         , deps = deps
-        , usesJUnit = c.lib("kotest")
-        , identity = sliceIdentity(c, s, "shared")
+        , usesJUnit = projectContext.lib("kotest")
+        , identity = sliceIdentity(projectContext, s, "shared")
     )
 }
 
 /** Compose screens, composition root and client-side adapters of slice [s]. */
 private fun sliceClient(
-    c: ProjectContext
+    projectContext: ProjectContext
     , s: String
-    , f: MutableMap<String, String>
+    , files: MutableMap<String, String>
 ) {
     val isTodo = s == TODO_SLICE
     val deps = linkedMapOf(
@@ -185,7 +197,7 @@ private fun sliceClient(
             add("api(projects.coreUI)")
             add("implementation(libs.compose.foundation)")
             add("implementation(libs.compose.material3)")
-            if (c.lib("koin")) {
+            if (projectContext.lib("koin")) {
                 // ViewModels (androidx-lifecycle, via Koin): koinViewModel() in screens, viewModelOf() in Koin modules.
                 add("implementation(libs.koin.composeViewmodel)")
                 add("implementation(libs.koin.coreViewmodel)")
@@ -197,26 +209,28 @@ private fun sliceClient(
             }
         }
     )
-    f["${sliceModuleDir(s, "client")}/build.gradle.kts"] = kmpBuildScript(
-        c
-        , namespace = "${slicePkg(c, s)}.client"
+    files["${sliceModuleDir(s, "client")}/build.gradle.kts"] = kmpBuildScript(
+        projectContext
+        , namespace = "${slicePkg(projectContext, s)}.client"
         , hasCompose = true
-        , hasJvm = c.has(Target.DESKTOP)
+        , hasJvm = projectContext.has(Target.DESKTOP)
         , iosFramework = null
         , plugins = if (isTodo) listOf("kotlinSerialization") else emptyList()
         , deps = deps
-        , identity = sliceIdentity(c, s, "client")
+        , identity = sliceIdentity(projectContext, s, "client")
     )
 }
 
-/** Ktor routes and server-only adapters of slice [s]. */
+/**
+ * Ktor routes and server-only adapters of slice [s].
+ */
 private fun sliceServer(
-    c: ProjectContext
+    projectContext: ProjectContext
     , s: String
-    , f: MutableMap<String, String>
+    , files: MutableMap<String, String>
 ) {
-    val id = sliceIdentity(c, s, "server")
-    f["${sliceModuleDir(s, "server")}/build.gradle.kts"] = """
+    val id = sliceIdentity(projectContext, s, "server")
+    files["${sliceModuleDir(s, "server")}/build.gradle.kts"] = """
         plugins {
             alias(libs.plugins.kotlinJvm)
             alias(libs.plugins.kotlinSerialization)
@@ -236,7 +250,23 @@ private fun sliceServer(
     """.trimIndent() + "\n"
 }
 
-/** Sources of one user-defined vertical slice: every layer in `<pkg>.<slice>`, under `feature/<slice>/`. */
+/**
+ * Sources of one user-defined vertical slice: every layer in `<pkg>.<slice>`, under `feature/<slice>/`.
+ * Generates the standard file set for a feature slice and stores the generated source content in the
+ * supplied file map.
+ *
+ * The generated slice includes domain models, repository contracts, an in-memory repository,
+ * a use case, optional Compose presentation files, optional server routes and DTOs, and common tests.
+ * Generated content is adapted to the project context, including enabled targets, UI support, package
+ * naming, source-set layout, and selected libraries such as Arrow or Kotest.
+ *
+ * @param c project configuration used to determine package names, source locations, enabled targets,
+ * available libraries, and UI support.
+ * @param s slice name used to derive generated class names, package paths, route paths, titles, and
+ * file names.
+ * @param f mutable map populated with generated file paths as keys and generated Kotlin source content
+ * as values.
+ */
 fun slice(
     c: ProjectContext
     , s: String

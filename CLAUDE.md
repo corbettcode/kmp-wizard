@@ -82,6 +82,7 @@ fun findActiveUser(id: String): User? {
 - Prefer self-explanatory code over comments
 - Use comments only to explain *why*, not *what*
 - No commented-out code left in commits
+- No single line /** */ comments; they should always be multiline
 
 ## After making changes
 - Run the project's formatter/linter if one is configured (e.g. `./gradlew spotlessApply` or `ktlintFormat`) before considering a task done

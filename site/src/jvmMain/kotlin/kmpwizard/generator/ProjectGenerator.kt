@@ -1,12 +1,10 @@
 package kmpwizard.generator
 
 import kmpwizard.ProjectSpecification
-import kmpwizard.TODO_LIBRARIES
 import kmpwizard.TODO_SLICE
 import kmpwizard.Target
 import kmpwizard.generator.todosample.todoSample
 import kmpwizard.generator.todosample.todoServer
-import kmpwizard.slug
 import org.apache.commons.compress.archivers.zip.ZipArchiveEntry
 import org.apache.commons.compress.archivers.zip.ZipArchiveOutputStream
 import org.eclipse.jgit.api.Git
@@ -250,6 +248,7 @@ class ProjectGenerator {
         f["gradle/libs.versions.toml"] = versionCatalog(c)
         f["README.md"] = readme(c)
         f["CLAUDE.md"] = resourceText("/kmpwizard/CLAUDE.md")
+        f["docs/design.md"] = "# ${c.spec.name} design notes\n"
     }
 
     /** Local services the project needs (MongoDB for the Todo sample, PostgreSQL for Flyway); null if none. */
@@ -715,15 +714,28 @@ class ProjectGenerator {
 
     // ---------- server: Ktor bootstrap; each slice's routes come from its :feature:<slice>:server module ----------
 
+    /**
+     * Generates the server module files for the project, including Gradle configuration,
+     * Ktor application entry point, routing setup, application configuration, and optional
+     * integrations such as Todo support and Flyway database migration support.
+     *
+     * The generated files are written into the provided file map using project-relative
+     * paths as keys and file contents as values.
+     *
+     * @param projectContext Project metadata, package and directory helpers, enabled slices,
+     * library selections, and feature flags used to determine the generated server content.
+     * @param files Mutable collection of generated project files to update with server module
+     * files and any related feature-specific files.
+     */
     private fun server(
-        c: ProjectContext
-        , f: MutableMap<String, String>
+        projectContext: ProjectContext
+        , files: MutableMap<String, String>
     ) {
-        val sp = c.appPkg("server")
-        val sd = c.appDir("server")
-        val slices = c.spec.slices.map { it to it.replaceFirstChar(Char::uppercase) }
-        val hasFlyway = c.lib(FlywayGenerator.ID)
-        f["server/build.gradle.kts"] = """
+        val appPackage = projectContext.appPkg("server")
+        val appDirectory = projectContext.appDir("server")
+        val slices = projectContext.spec.slices.map { it to it.replaceFirstChar(Char::uppercase) }
+        val hasFlyway = projectContext.lib(FlywayGenerator.ID)
+        files["server/build.gradle.kts"] = """
             plugins {
                 alias(libs.plugins.kotlinJvm)
                 alias(libs.plugins.kotlinSerialization)
@@ -731,7 +743,7 @@ class ProjectGenerator {
             }
 
             application {
-                mainClass.set("$sp.ApplicationKt")
+                mainClass.set("$appPackage.ApplicationKt")
                 // Netty loads native transports; without this, JDK 24+ prints "restricted method" warnings.
                 applicationDefaultJvmArgs = listOf("--enable-native-access=ALL-UNNAMED")
             }
@@ -742,7 +754,7 @@ class ProjectGenerator {
                 implementation(libs.ktor.server.netty)
                 implementation(libs.ktor.server.content.negotiation)
                 implementation(libs.ktor.serialization.kotlinx.json)
-                implementation(libs.logback)${if (c.hasTodo) """
+                implementation(libs.logback)${if (projectContext.hasTodo) """
                 implementation(libs.ktor.server.cors)
                 implementation(libs.mongodb.driver.kotlin.coroutine)""" else ""}${
                     if (hasFlyway) {
@@ -756,10 +768,10 @@ class ProjectGenerator {
         """.trimIndent()
             .replace(
                 "__SLICE_SERVERS__"
-                , c.allSlices.joinToString("\n    ") { "implementation(${sliceProject(it, "server")})" }
+                , projectContext.allSlices.joinToString("\n    ") { "implementation(${sliceProject(it, "server")})" }
             )
-        f["server/src/main/kotlin/$sd/Application.kt"] = buildString {
-            appendLine("package $sp\n")
+        files["server/src/main/kotlin/$appDirectory/Application.kt"] = buildString {
+            appendLine("package $appPackage\n")
             appendLine("import io.ktor.serialization.kotlinx.json.json")
             appendLine("import io.ktor.server.application.Application")
             appendLine("import io.ktor.server.application.install")
@@ -768,7 +780,7 @@ class ProjectGenerator {
             appendLine("import io.ktor.server.response.respondText")
             appendLine("import io.ktor.server.routing.get")
             appendLine("import io.ktor.server.routing.routing")
-            if (c.hasTodo) {
+            if (projectContext.hasTodo) {
                 appendLine("import io.ktor.http.HttpHeaders")
                 appendLine("import io.ktor.http.HttpMethod")
                 appendLine("import io.ktor.server.application.ApplicationStopped")
@@ -780,13 +792,13 @@ class ProjectGenerator {
                 appendLine("import java.util.concurrent.TimeUnit")
                 appendLine("import kotlinx.coroutines.launch")
                 appendLine("import org.bson.Document")
-                appendLine("import ${slicePkg(c, TODO_SLICE)}.server.MongoTodoRepository")
-                appendLine("import ${slicePkg(c, TODO_SLICE)}.server.todoRoutes")
+                appendLine("import ${slicePkg(projectContext, TODO_SLICE)}.server.MongoTodoRepository")
+                appendLine("import ${slicePkg(projectContext, TODO_SLICE)}.server.todoRoutes")
             }
-            slices.forEach { (s, _) -> appendLine("import ${slicePkg(c, s)}.server.${s}Routes") }
+            slices.forEach { (s, _) -> appendLine("import ${slicePkg(projectContext, s)}.server.${s}Routes") }
             if (hasFlyway) {
                 FlywayGenerator
-                    .applicationImports(c)
+                    .applicationImports(projectContext)
                     .forEach(::appendLine)
             }
             appendLine("\n/** Port, host and modules come from src/main/resources/application.conf. */")
@@ -796,7 +808,7 @@ class ProjectGenerator {
             appendLine("fun Application.module() {")
             appendLine("    install(ContentNegotiation) { json() }")
             if (hasFlyway) FlywayGenerator.applicationStartup.forEach { appendLine("    $it") }
-            if (c.hasTodo) {
+            if (projectContext.hasTodo) {
                 appendLine("    // The web app is served from another port, so browsers need CORS to call this API.")
                 appendLine("    install(CORS) {")
                 appendLine("        anyHost()")
@@ -846,15 +858,15 @@ class ProjectGenerator {
                     |""".trimMargin() + "\n")
             }
             appendLine("    routing {")
-            appendLine("        get(\"/\") { call.respondText(\"${c.slug} server is running\") }")
+            appendLine("        get(\"/\") { call.respondText(\"${projectContext.slug} server is running\") }")
             slices.forEach { (s, _) -> appendLine("        ${s}Routes()") }
-            if (c.hasTodo) appendLine("        todoRoutes(todos)")
+            if (projectContext.hasTodo) appendLine("        todoRoutes(todos)")
             appendLine("    }")
             appendLine("}")
         }
-        if (c.hasTodo) todoServer(c, f)
-        if (hasFlyway) FlywayGenerator.files(c, f)
-        f["server/src/main/resources/application.conf"] = ("""
+        if (projectContext.hasTodo) todoServer(projectContext, files)
+        if (hasFlyway) FlywayGenerator.files(projectContext, files)
+        files["server/src/main/resources/application.conf"] = ("""
             ktor {
                 deployment {
                     port = $SERVER_PORT
@@ -863,18 +875,18 @@ class ProjectGenerator {
                     host = "0.0.0.0"
                 }
                 application {
-                    modules = [ $sp.ApplicationKt.module ]
+                    modules = [ $appPackage.ApplicationKt.module ]
                 }
             }
-        """.trimIndent() + if (c.hasTodo) "\n" + """
+        """.trimIndent() + if (projectContext.hasTodo) "\n" + """
             mongo {
                 uri = "mongodb://localhost:27017"
                 uri = ${'$'}{?MONGODB_URI}
-                database = "${c.slug.replace('-', '_')}"
+                database = "${projectContext.slug.replace('-', '_')}"
                 database = ${'$'}{?MONGODB_DATABASE}
             }
-        """.trimIndent() else "") + if (hasFlyway) "\n" + FlywayGenerator.config(c) else ""
-        f["server/src/main/resources/logback.xml"] = """
+        """.trimIndent() else "") + if (hasFlyway) "\n" + FlywayGenerator.config(projectContext) else ""
+        files["server/src/main/resources/logback.xml"] = """
             <configuration>
                 <appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender">
                     <encoder><pattern>%d{HH:mm:ss.SSS} %-5level %logger{36} - %msg%n</pattern></encoder>
@@ -887,10 +899,10 @@ class ProjectGenerator {
             .replace(
                 "    __MONGO_LOGGER__\n"
                 // The driver logs every failed background connection attempt with a stack trace; Application logs one.
-                , if (c.hasTodo) "    <logger name=\"org.mongodb.driver\" level=\"WARN\" />\n" else ""
+                , if (projectContext.hasTodo) "    <logger name=\"org.mongodb.driver\" level=\"WARN\" />\n" else ""
             )
-        f["server/src/test/kotlin/$sd/ApplicationTest.kt"] = buildString {
-            appendLine("package $sp\n")
+        files["server/src/test/kotlin/$appDirectory/ApplicationTest.kt"] = buildString {
+            appendLine("package $appPackage\n")
             appendLine("import io.ktor.client.request.get")
             appendLine("import io.ktor.http.HttpStatusCode")
             appendLine("import io.ktor.server.config.ApplicationConfig")
@@ -899,7 +911,7 @@ class ProjectGenerator {
             appendLine("import kotlin.test.assertEquals")
             if (hasFlyway) {
                 FlywayGenerator
-                    .testImports(c)
+                    .testImports(projectContext)
                     .forEach(::appendLine)
             }
             val config = if (hasFlyway) FlywayGenerator.TEST_CONFIG else "ApplicationConfig(\"application.conf\")"

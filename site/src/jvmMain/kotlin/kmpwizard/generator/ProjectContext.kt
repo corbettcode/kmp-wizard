@@ -244,11 +244,19 @@ class ProjectContext(
     val pkg = spec.packageName
     val dir = pkg.replace('.', '/')
 
-    /** Platform entry points live in `<pkg>.app.<platform>`. */
+    /**
+     * Platform entry points live in `<pkg>.app.<platform>`.
+     */
     fun appPkg(
         platform: String
     ) = "$pkg.app.$platform"
 
+    /**
+     * Returns the project-relative directory for the app entry point of the specified platform.
+     *
+     * @param platform Platform-specific app module directory name.
+     * @return Path to the app module directory under `app`.
+     */
     fun appDir(
         platform: String
     ) = "$dir/app/$platform"
